@@ -99,6 +99,17 @@ def _make_tts_provider(
     return make_provider(name, cfg)
 
 
+
+def in_muted_dir(cwd: str | None, muted_dirs: list[str]) -> bool:
+    """True when *cwd* is one of *muted_dirs* or lies beneath one. Compared
+    by path components, so muting ``/a/box`` leaves ``/a/box-2`` audible."""
+    if not cwd or not muted_dirs:
+        return False
+    path = Path(os.path.normpath(cwd))
+    return any(
+        path == Path(d) or Path(d) in path.parents for d in muted_dirs
+    )
+
 class Daemon:
     def __init__(
         self, cfg: Config, health_port: int = 9527,
@@ -305,6 +316,9 @@ class Daemon:
             return
         if event.notification_type not in self.cfg.behavior.events:
             logger.debug("DROP filtered-by-events-allowlist key={}", dkey)
+            return
+        if in_muted_dir(event.cwd, self.cfg.behavior.muted_dirs):
+            logger.debug("DROP muted-dir key={}", dkey)
             return
         # session_start has its own gate (enabled flag + per-machine floor)
         # in addition to the generic dedup. Drop early so we don't waste a

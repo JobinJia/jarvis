@@ -383,6 +383,11 @@ class BehaviorConfig:
     # main-session activity speaks. The SubagentStart lifecycle notice is
     # exempt — it stays governed by the `events` allowlist above.
     mute_subagent_events: bool = True
+    # Working directories whose sessions never speak: an event whose cwd is
+    # one of these or sits under one is dropped in the daemon. For sessions
+    # some other program spawns unattended (their launcher can't be made to
+    # set JARVIS_MUTE). `~` is expanded on load.
+    muted_dirs: list[str] = field(default_factory=list)
     # Event types immune to that cancel: they keep playing (and stay queued)
     # when the session moves on. A permission/idle prompt goes stale the
     # moment the user acts, but a failure notice stays true — and with a
@@ -580,6 +585,9 @@ def load_config(path: str | Path) -> Config:
     cfg.paths.log = expanduser(cfg.paths.log)
     cfg.paths.missed_log = expanduser(cfg.paths.missed_log)
     cfg.paths.mute_state = expanduser(cfg.paths.mute_state)
+    cfg.behavior.muted_dirs = [
+        os.path.normpath(expanduser(d)) for d in cfg.behavior.muted_dirs
+    ]
     cfg.tts.xtts.model_dir = expanduser(cfg.tts.xtts.model_dir)
     cfg.tts.xtts.ref_audio_zh = expanduser(cfg.tts.xtts.ref_audio_zh)
     cfg.tts.xtts.ref_audio_en = expanduser(cfg.tts.xtts.ref_audio_en)

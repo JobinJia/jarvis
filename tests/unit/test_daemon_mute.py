@@ -116,3 +116,39 @@ def test_health_reports_what_is_muted(tmp_path):
     assert d._snapshot()["muted"] == {}
     mute.set_global(d._mute_path, 600)
     assert "all" in d._snapshot()["muted"]
+
+
+def _ev_in(cwd: str | None) -> Event:
+    return Event(
+        notification_type="task_complete", tool_name=None, cwd=cwd,
+        session_id="s",
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_muted_dir_drops_events_from_it_and_below(tmp_path):
+    d = _daemon(tmp_path)
+    d.cfg.behavior.muted_dirs = ["/home/u/.vimo/jh-sandbox"]
+    await d._on_event(_ev_in("/home/u/.vimo/jh-sandbox"))
+    await d._on_event(_ev_in("/home/u/.vimo/jh-sandbox/sub/"))
+    assert d.queue.size == 0
+
+
+@pytest.mark.asyncio
+async def test_a_muted_dir_leaves_siblings_and_unknown_cwd_audible(tmp_path):
+    d = _daemon(tmp_path)
+    d.cfg.behavior.muted_dirs = ["/home/u/.vimo/jh-sandbox"]
+    # A name that merely starts with the muted one is a different folder.
+    await d._on_event(_ev_in("/home/u/.vimo/jh-sandbox-2"))
+    await d._on_event(_ev_in(None))
+    assert d.queue.size == 2
+
+
+def test_muted_dirs_expand_home_on_load(tmp_path, monkeypatch):
+    from jarvis.config import load_config
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    p = tmp_path / "config.toml"
+    p.write_text('[behavior]\nmuted_dirs = ["~/.vimo/jh-sandbox/"]\n')
+    cfg = load_config(p)
+    assert cfg.behavior.muted_dirs == [str(tmp_path / ".vimo" / "jh-sandbox")]
