@@ -72,11 +72,11 @@ def test_off_then_on_round_trips(tmp_path):
 
 def test_on_inserts_a_type_that_is_absent(tmp_path):
     p = _write(tmp_path)
-    _set_event_enabled(p, "context_overflow", True)
+    _set_event_enabled(p, "context_compacted", True)
     lines = p.read_text().splitlines()
-    assert '  "context_overflow",' in lines
+    assert '  "context_compacted",' in lines
     # Inserted inside the [behavior] list, above its closing bracket.
-    assert lines.index('  "context_overflow",') < lines.index("]")
+    assert lines.index('  "context_compacted",') < lines.index("]")
 
 
 def test_the_webhook_events_list_is_left_alone(tmp_path):

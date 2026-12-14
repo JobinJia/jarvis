@@ -184,10 +184,11 @@ _COMPACT_CLAUSE = (
     "be compressed. State this calmly in two short sentences. No details needed."
 )
 
-# Rate-limit hit (RateLimitError). Keep it matter-of-fact.
+# Turn stopped on the rate limit (StopFailure, error=rate_limit). Claude does
+# not retry on its own, so say it stopped rather than that it is pausing.
 _RATE_LIMIT_CLAUSE = (
-    " This is a RATE-LIMIT alert: Claude has hit the API rate limit and must "
-    "pause briefly. Announce the pause calmly in two short sentences."
+    " This is a RATE-LIMIT alert: Claude hit the API rate limit and its turn "
+    "has stopped. State this calmly in two short sentences."
 )
 
 # Sub-agent dispatched (SubagentStart). Brief acknowledgement.
@@ -196,22 +197,18 @@ _SUBAGENT_CLAUSE = (
     "Announce it briefly in two short sentences."
 )
 
-# Turn limit reached (MaxTurnsReached). Claude has stopped.
-_MAX_TURNS_CLAUSE = (
-    " This is a TURN-LIMIT notice: Claude has reached its maximum number of "
-    "turns and stopped. State this gravely in two short sentences."
-)
-
 # --- Tier 2 lifecycle clauses ---
 
-# API error (APIError). Grave, concise — like tool_failure.
+# Turn stopped on an API error (StopFailure). Grave, concise — like
+# tool_failure.
 _API_ERROR_CLAUSE = (
-    " This is an API ERROR report: the API returned an error. Speak gravely "
+    " This is an API ERROR report: Claude's turn stopped because the API "
+    "returned an error. Speak gravely "
     "and concisely — state the gist of the error in two short sentences. "
     "No reassurance, no banter."
 )
 
-# Session ended (SessionStop). A farewell.
+# Session ended (SessionEnd). A farewell.
 _SESSION_END_CLAUSE = (
     " This is a SESSION-END notice: the Claude session is ending. Reply with "
     "a brief, warm farewell of three to six words. Do not summarise the work."
@@ -231,12 +228,6 @@ _POST_COMPACT_CLAUSE = (
     " This is a POST-COMPACTION notice: the context has been compressed. "
     "Reply with a very brief acknowledgement of a few words indicating "
     "compression is done and work continues."
-)
-
-# Context window full (ContextWindowOverflow). Urgent alert.
-_CONTEXT_OVERFLOW_CLAUSE = (
-    " This is a CONTEXT-OVERFLOW alert: the context window is completely full. "
-    "State this urgently in two short sentences. No reassurance."
 )
 
 
@@ -483,8 +474,6 @@ def build_messages(
         sys += _RATE_LIMIT_CLAUSE
     elif event.notification_type == "subagent_spawned":
         sys += _SUBAGENT_CLAUSE
-    elif event.notification_type == "max_turns_reached":
-        sys += _MAX_TURNS_CLAUSE
     elif event.notification_type == "api_error":
         sys += _API_ERROR_CLAUSE
     elif event.notification_type == "session_end":
@@ -493,8 +482,6 @@ def build_messages(
         sys += _RESUME_CLAUSE
     elif event.notification_type == "context_compacted":
         sys += _POST_COMPACT_CLAUSE
-    elif event.notification_type == "context_overflow":
-        sys += _CONTEXT_OVERFLOW_CLAUSE
 
     blob: dict[str, object] = {
         "notification_type": event.notification_type,

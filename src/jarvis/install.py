@@ -57,51 +57,76 @@ _OUR_HOOK_TYPES = (
     "Stop",
     # Tier 1
     "PreCompact",
-    "RateLimitError",
     "SubagentStart",
-    "MaxTurnsReached",
+    # A turn ended on an API error; rate_limited or api_error by its `error`.
+    "StopFailure",
     # Tier 2
+    "SessionEnd",
+    "PostCompact",
+)
+
+# Event names earlier installs wrote that Claude Code has never had (it warns
+# about each at start-up). Every install and uninstall strips our entries
+# from them so an upgraded machine is cleaned, not just appended to.
+_RETIRED_HOOK_TYPES = (
+    "RateLimitError",
+    "MaxTurnsReached",
     "APIError",
     "SessionStop",
-    "PostCompact",
     "ContextWindowOverflow",
 )
 
 
+def _strip_our_hooks(hooks: dict, hook_type: str) -> list[dict]:
+    """The bucket's entries with every jarvis-hook command removed; a matcher
+    left with no commands is dropped."""
+    kept_entries: list[dict] = []
+    for matcher in hooks.get(hook_type, []):
+        kept = [h for h in matcher.get("hooks", []) if not _is_our_hook(h)]
+        if kept:
+            kept_entries.append({**matcher, "hooks": kept})
+    return kept_entries
+
+
+def _strip_retired(hooks: dict) -> None:
+    for hook_type in _RETIRED_HOOK_TYPES:
+        if hook_type not in hooks:
+            continue
+        kept = _strip_our_hooks(hooks, hook_type)
+        if kept:
+            hooks[hook_type] = kept
+        else:
+            hooks.pop(hook_type)
+
+
 def merge_claude_settings(existing: dict, hook_command: str) -> dict:
-    """Install our hook entries into Notification, UserPromptSubmit, and
-    PostToolUse, replacing any prior jarvis-hook entries in those buckets.
+    """Install our hook entry into every bucket in `_OUR_HOOK_TYPES`,
+    replacing any prior jarvis-hook entries there and leaving other tools'
+    entries beside it; strip ours from the retired buckets.
     """
     out = copy.deepcopy(existing)
     hooks = out.setdefault("hooks", {})
+    _strip_retired(hooks)
     for hook_type in _OUR_HOOK_TYPES:
-        entries = hooks.setdefault(hook_type, [])
-        pruned: list[dict] = []
-        for matcher in entries:
-            kept = [h for h in matcher.get("hooks", []) if not _is_our_hook(h)]
-            if kept:
-                pruned.append({**matcher, "hooks": kept})
+        pruned = _strip_our_hooks(hooks, hook_type)
         pruned.append(
             {"matcher": "", "hooks": [{"type": "command", "command": hook_command}]}
         )
-        out["hooks"][hook_type] = pruned
+        hooks[hook_type] = pruned
     return out
 
 
 def remove_from_claude_settings(existing: dict, hook_command: str) -> dict:
-    """Strip our jarvis-hook entries from every hook bucket we install into.
+    """Strip our jarvis-hook entries from every hook bucket we install into,
+    and from the retired ones.
 
     `hook_command` is accepted for signature compat; matching is by basename.
     """
     out = copy.deepcopy(existing)
     hooks = out.get("hooks", {})
+    _strip_retired(hooks)
     for hook_type in _OUR_HOOK_TYPES:
-        entries = hooks.get(hook_type, [])
-        filtered = []
-        for matcher in entries:
-            kept = [h for h in matcher.get("hooks", []) if not _is_our_hook(h)]
-            if kept:
-                filtered.append({**matcher, "hooks": kept})
+        filtered = _strip_our_hooks(hooks, hook_type)
         if filtered:
             hooks[hook_type] = filtered
         else:
@@ -176,44 +201,14 @@ def _render_codex_block(hook_command: str) -> str:
         f'command = "{hook_command}"\n'
         "timeout = 5\n"
         "\n"
-        "[[hooks.RateLimitError]]\n"
-        "[[hooks.RateLimitError.hooks]]\n"
-        'type = "command"\n'
-        f'command = "{hook_command}"\n'
-        "timeout = 5\n"
-        "\n"
         "[[hooks.SubagentStart]]\n"
         "[[hooks.SubagentStart.hooks]]\n"
         'type = "command"\n'
         f'command = "{hook_command}"\n'
         "timeout = 5\n"
         "\n"
-        "[[hooks.MaxTurnsReached]]\n"
-        "[[hooks.MaxTurnsReached.hooks]]\n"
-        'type = "command"\n'
-        f'command = "{hook_command}"\n'
-        "timeout = 5\n"
-        "\n"
-        "[[hooks.APIError]]\n"
-        "[[hooks.APIError.hooks]]\n"
-        'type = "command"\n'
-        f'command = "{hook_command}"\n'
-        "timeout = 5\n"
-        "\n"
-        "[[hooks.SessionStop]]\n"
-        "[[hooks.SessionStop.hooks]]\n"
-        'type = "command"\n'
-        f'command = "{hook_command}"\n'
-        "timeout = 5\n"
-        "\n"
         "[[hooks.PostCompact]]\n"
         "[[hooks.PostCompact.hooks]]\n"
-        'type = "command"\n'
-        f'command = "{hook_command}"\n'
-        "timeout = 5\n"
-        "\n"
-        "[[hooks.ContextWindowOverflow]]\n"
-        "[[hooks.ContextWindowOverflow.hooks]]\n"
         'type = "command"\n'
         f'command = "{hook_command}"\n'
         "timeout = 5\n"
@@ -622,12 +617,10 @@ def _render_configured_toml(choices: WizardChoices, *, preserve: dict | None = N
             "context_compacting",
             "rate_limited",
             "subagent_spawned",
-            "max_turns_reached",
             # Tier 2 — opt in by uncommenting:
             # "api_error",
             # "session_end",
             # "context_compacted",
-            # "context_overflow",
         ]
         phrase_target_chars = 70
         phrase_hard_cap = 120

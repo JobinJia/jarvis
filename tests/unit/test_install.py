@@ -103,6 +103,46 @@ def test_remove_strips_our_userpromptsubmit_and_posttooluse_entries():
         assert "jarvis-hook" not in cmds
 
 
+def test_merge_settings_registers_stop_failure_and_session_end():
+    out = merge_claude_settings({}, hook_command="jarvis-hook")
+    for hook_type in ("StopFailure", "SessionEnd"):
+        cmds = [h["command"] for m in out["hooks"][hook_type] for h in m["hooks"]]
+        assert cmds == ["jarvis-hook"], hook_type
+
+
+def test_merge_settings_strips_retired_event_names():
+    """Earlier installs wrote event names Claude Code never had. A reinstall
+    removes our entries there (dropping a bucket left empty) and keeps any
+    other tool's entry in the same bucket."""
+    ours = {"matcher": "", "hooks": [{"type": "command", "command": "/old/venv/bin/jarvis-hook"}]}
+    theirs = {"matcher": "", "hooks": [{"type": "command", "command": "other-tool"}]}
+    existing = {"hooks": {
+        "RateLimitError": [ours],
+        "MaxTurnsReached": [ours],
+        "APIError": [ours],
+        "SessionStop": [ours, theirs],
+        "ContextWindowOverflow": [ours],
+    }}
+    out = merge_claude_settings(existing, hook_command="jarvis-hook")
+    for gone in ("RateLimitError", "MaxTurnsReached", "APIError", "ContextWindowOverflow"):
+        assert gone not in out["hooks"], gone
+    assert out["hooks"]["SessionStop"] == [theirs]
+
+
+def test_merge_settings_keeps_another_tools_session_end_hook():
+    eterm = {"matcher": "", "hooks": [{"type": "command", "command": "eterm-hook session-end"}]}
+    out = merge_claude_settings({"hooks": {"SessionEnd": [eterm]}}, hook_command="jarvis-hook")
+    assert out["hooks"]["SessionEnd"][0] == eterm
+    cmds = [h["command"] for m in out["hooks"]["SessionEnd"] for h in m["hooks"]]
+    assert cmds == ["eterm-hook session-end", "jarvis-hook"]
+
+
+def test_remove_strips_retired_event_names():
+    ours = {"matcher": "", "hooks": [{"type": "command", "command": "jarvis-hook"}]}
+    out = remove_from_claude_settings({"hooks": {"APIError": [ours]}}, hook_command="jarvis-hook")
+    assert "APIError" not in out["hooks"]
+
+
 def test_render_plist_embeds_env_vars():
     plist = render_plist(
         label=PLIST_LABEL,

@@ -282,15 +282,6 @@ def _translate_cc_payload(payload: dict, lang_mode: str = "en") -> dict | None:
             "cwd": payload.get("cwd"),
             "session_id": payload.get("session_id"),
         }
-    # API rate limit hit — Claude pauses.
-    if hook_event == "RateLimitError":
-        return {
-            "notification_type": "rate_limited",
-            "tool_name": None,
-            "tool_input": {},
-            "cwd": payload.get("cwd"),
-            "session_id": payload.get("session_id"),
-        }
     # A sub-agent was dispatched.
     if hook_event == "SubagentStart":
         return {
@@ -300,21 +291,25 @@ def _translate_cc_payload(payload: dict, lang_mode: str = "en") -> dict | None:
             "cwd": payload.get("cwd"),
             "session_id": payload.get("session_id"),
         }
-    # Turn limit reached — Claude stopped.
-    if hook_event == "MaxTurnsReached":
-        return {
-            "notification_type": "max_turns_reached",
-            "tool_name": None,
-            "tool_input": {},
-            "cwd": payload.get("cwd"),
-            "session_id": payload.get("session_id"),
-        }
     # --- Tier 2 lifecycle events ---
-    # API returned an error (not rate-limit — a general failure).
-    if hook_event == "APIError":
+    # A turn ended on an API error. CC fires `StopFailure` in place of
+    # `Stop`; its `error` field names the failure type (`rate_limit`,
+    # `server_error`, `billing_error`, ...) and `error_details` carries the
+    # raw message ("429 Too Many Requests"). A rate limit gets its own line;
+    # every other type is an API error, with the type and details forwarded
+    # so the phrase router can name the gist.
+    if hook_event == "StopFailure":
+        error = payload.get("error")
+        if error == "rate_limit":
+            return {
+                "notification_type": "rate_limited",
+                "tool_name": None,
+                "tool_input": {},
+                "cwd": payload.get("cwd"),
+                "session_id": payload.get("session_id"),
+            }
         ti = {}
-        # Stash the error info so the phrase router can extract a gist.
-        for key in ("error", "message", "status_code"):
+        for key in ("error", "error_details"):
             val = payload.get(key)
             if val is not None:
                 ti[key] = val
@@ -325,8 +320,14 @@ def _translate_cc_payload(payload: dict, lang_mode: str = "en") -> dict | None:
             "cwd": payload.get("cwd"),
             "session_id": payload.get("session_id"),
         }
-    # Session ended.
-    if hook_event == "SessionStop":
+    # Session ended. CC fires `SessionEnd` with `reason` one of "clear",
+    # "resume", "logout", "prompt_input_exit", "other". `/clear` and an
+    # interactive `/resume` hand straight over to another session in the same
+    # window, so a farewell there would be wrong; only a real exit says
+    # goodbye.
+    if hook_event == "SessionEnd":
+        if payload.get("reason") in ("clear", "resume"):
+            return None
         return {
             "notification_type": "session_end",
             "tool_name": None,
@@ -338,15 +339,6 @@ def _translate_cc_payload(payload: dict, lang_mode: str = "en") -> dict | None:
     if hook_event == "PostCompact":
         return {
             "notification_type": "context_compacted",
-            "tool_name": None,
-            "tool_input": {},
-            "cwd": payload.get("cwd"),
-            "session_id": payload.get("session_id"),
-        }
-    # Context window full.
-    if hook_event == "ContextWindowOverflow":
-        return {
-            "notification_type": "context_overflow",
             "tool_name": None,
             "tool_input": {},
             "cwd": payload.get("cwd"),

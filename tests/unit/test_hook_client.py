@@ -812,6 +812,79 @@ def test_forward_event_subagent_stop_also_becomes_task_complete(tmp_path: Path):
     assert row["notification_type"] == "task_complete"
 
 
+def test_forward_event_stop_failure_rate_limit_becomes_rate_limited(tmp_path: Path):
+    """CC StopFailure with error=rate_limit → rate_limited, not api_error."""
+    sock_path = tmp_path / "j.sock"
+    received = _start_unix_echo_server(sock_path)
+    payload = {
+        "hook_event_name": "StopFailure",
+        "session_id": "sess-rl",
+        "cwd": "/x",
+        "error": "rate_limit",
+        "error_details": "429 Too Many Requests",
+    }
+    assert forward_event(io.StringIO(json.dumps(payload)), sock_path) is True
+    row = _recv_one(received)
+    assert row["notification_type"] == "rate_limited"
+    assert row["tool_input"] == {}
+    assert row["session_id"] == "sess-rl"
+    assert row["cwd"] == "/x"
+
+
+def test_forward_event_stop_failure_other_error_becomes_api_error(tmp_path: Path):
+    """Every non-rate-limit StopFailure is an api_error carrying the error
+    type and its details for the phrase router's gist."""
+    sock_path = tmp_path / "j.sock"
+    received = _start_unix_echo_server(sock_path)
+    payload = {
+        "hook_event_name": "StopFailure",
+        "session_id": "sess-api",
+        "cwd": "/x",
+        "error": "server_error",
+        "error_details": "529 Overloaded",
+        "last_assistant_message": "API Error: Overloaded",
+    }
+    assert forward_event(io.StringIO(json.dumps(payload)), sock_path) is True
+    row = _recv_one(received)
+    assert row["notification_type"] == "api_error"
+    assert row["tool_input"] == {
+        "error": "server_error",
+        "error_details": "529 Overloaded",
+    }
+    assert row["session_id"] == "sess-api"
+
+
+def test_forward_event_session_end_exit_becomes_session_end(tmp_path: Path):
+    sock_path = tmp_path / "j.sock"
+    received = _start_unix_echo_server(sock_path, max_conns=3)
+    for reason in ("prompt_input_exit", "logout", "other"):
+        payload = {
+            "hook_event_name": "SessionEnd",
+            "session_id": "sess-end",
+            "cwd": "/x",
+            "reason": reason,
+        }
+        assert forward_event(io.StringIO(json.dumps(payload)), sock_path) is True, reason
+    rows = _recv_n(received, 3)
+    assert [r["notification_type"] for r in rows] == ["session_end"] * 3
+    assert rows[0]["session_id"] == "sess-end"
+
+
+def test_forward_event_session_end_on_clear_and_resume_is_dropped(tmp_path: Path):
+    """/clear and an interactive /resume switch sessions in the same window —
+    no farewell."""
+    sock_path = tmp_path / "j.sock"
+    _start_unix_echo_server(sock_path)
+    for reason in ("clear", "resume"):
+        payload = {
+            "hook_event_name": "SessionEnd",
+            "session_id": "sess",
+            "cwd": "/x",
+            "reason": reason,
+        }
+        assert forward_event(io.StringIO(json.dumps(payload)), sock_path) is False, reason
+
+
 def test_forward_event_post_tool_use_still_cancels_not_failure(tmp_path: Path):
     """Regression: a successful PostToolUse must still translate to a cancel,
     not be confused with PostToolUseFailure."""

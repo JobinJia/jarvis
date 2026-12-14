@@ -108,18 +108,16 @@ hook(<10ms, fire-and-forget) ──unix socket──▶ daemon(launchd KeepAlive
 | CC Hook | 通知类型 | Jarvis 语音示例 |
 |---|---|---|
 | `PreCompact` | `context_compacting` | "Sir, the conversation context is about to be compressed." |
-| `RateLimitError` | `rate_limited` | "Sir, we've hit the rate limit — a brief intermission." |
+| `StopFailure`(`error=rate_limit`) | `rate_limited` | "Sir, we have hit the rate limit — Claude has stopped." |
 | `SubagentStart` | `subagent_spawned` | "Sir, a sub-agent has been dispatched." |
-| `MaxTurnsReached` | `max_turns_reached` | "Sir, the turn limit has been reached — Claude has stopped." |
 
 **Tier 2 — 中价值(~1.5h)**:
 
 | CC Hook | 通知类型 | Jarvis 语音示例 |
 |---|---|---|
-| `APIError` | `api_error` | "Sir, the API has returned an error." |
-| `SessionStop` | `session_end` | "Until next time, sir." |
+| `StopFailure`(其余 `error`) | `api_error` | "Sir, the API has returned an error." |
+| `SessionEnd`(`reason` 非 clear/resume) | `session_end` | "Until next time, sir." |
 | `PostCompact` | `context_compacted` | "Context compacted, sir. We carry on." |
-| `ContextWindowOverflow` | `context_overflow` | "Sir, the context window is full." |
 
 ### 中等投入
 

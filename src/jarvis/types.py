@@ -24,21 +24,17 @@ NotificationType = Literal[
     # --- Tier 1: high-value lifecycle events ---
     # Context is about to be compressed (CC PreCompact).
     "context_compacting",
-    # Hit the API rate limit (CC RateLimitError).
+    # A turn stopped on the API rate limit (CC StopFailure, error=rate_limit).
     "rate_limited",
     # A sub-agent was dispatched (CC SubagentStart).
     "subagent_spawned",
-    # Turn limit reached — Claude stopped (CC MaxTurnsReached).
-    "max_turns_reached",
     # --- Tier 2: medium-value lifecycle events ---
-    # The API returned an error (CC APIError).
+    # A turn stopped on any other API error (CC StopFailure).
     "api_error",
-    # Session ended (CC SessionStop).
+    # Session ended (CC SessionEnd).
     "session_end",
     # Context compression finished (CC PostCompact).
     "context_compacted",
-    # Context window is full (CC ContextWindowOverflow).
-    "context_overflow",
 ]
 
 Lang = Literal["zh", "en"]

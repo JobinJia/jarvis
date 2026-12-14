@@ -79,8 +79,6 @@ ATTENTION_TYPES: frozenset[str] = frozenset({
     "tool_failure",
     "api_error",
     "rate_limited",
-    "max_turns_reached",
-    "context_overflow",
 })
 
 

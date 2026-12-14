@@ -364,10 +364,9 @@ class BehaviorConfig:
             "context_compacting",
             "rate_limited",
             "subagent_spawned",
-            "max_turns_reached",
             # Tier 2 lifecycle events stay opt-in: add to `[behavior].events`
             # in config.toml to enable (api_error, session_end,
-            # context_compacted, context_overflow).
+            # context_compacted).
         ]
     )
     # DEPRECATED: kept so old config.toml files don't error on load. Not read

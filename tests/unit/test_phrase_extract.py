@@ -1,4 +1,4 @@
-from jarvis.phrase.extract import extract, extract_failure
+from jarvis.phrase.extract import extract, extract_api_error, extract_failure
 
 
 def test_extract_empty_input_returns_empty():
@@ -219,3 +219,13 @@ def test_extract_failure_caps_long_error():
 def test_extract_failure_empty_returns_empty_when_no_tool():
     assert extract_failure(None, {}) == ""
     assert extract_failure(None, None) == ""
+
+
+def test_extract_api_error_joins_type_and_details():
+    assert extract_api_error(
+        {"error": "server_error", "error_details": "529 Overloaded"}
+    ) == "server_error: 529 Overloaded"
+
+
+def test_extract_api_error_type_only_when_no_details():
+    assert extract_api_error({"error": "billing_error"}) == "billing_error"

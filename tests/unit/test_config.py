@@ -40,13 +40,12 @@ def test_load_config_returns_defaults_when_file_missing(tmp_path: Path):
         "context_compacting",
         "rate_limited",
         "subagent_spawned",
-        "max_turns_reached",
     ]
     # task_complete (CC Stop) fires after every assistant turn, so it stays
-    # opt-in.  Tier 2 events (api_error, session_end, context_compacted,
-    # context_overflow) are also opt-in.
+    # opt-in.  Tier 2 events (api_error, session_end, context_compacted) are
+    # also opt-in.
     assert "task_complete" not in cfg.behavior.events
-    for t2 in ("api_error", "session_end", "context_compacted", "context_overflow"):
+    for t2 in ("api_error", "session_end", "context_compacted"):
         assert t2 not in cfg.behavior.events
     # session_briefing block defaults in lockstep with the install.py TOML.
     assert cfg.behavior.session_briefing.enabled is True
