@@ -2,8 +2,8 @@
 
 This lives here rather than in `daemon.main` so the worker child can build the
 same provider from the same config without importing the daemon — it has no
-business pulling in the unix-socket server, the notify stack or the retrieval
-index just to synthesize a sentence.
+business pulling in the unix-socket server or the notify stack just to
+synthesize a sentence.
 """
 from __future__ import annotations
 

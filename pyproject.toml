@@ -58,22 +58,10 @@ audio = [
     "sounddevice>=0.5",
 ]
 
-# RAG-over-skills: bound CC/Codex startup context by surfacing skills per-turn
-# via local embedding retrieval instead of listing every description at
-# startup. fastembed runs the ONNX model on CPU (pulls onnxruntime + tokenizers
-# + huggingface-hub); no PyTorch. The cross-lingual model (~0.22GB) downloads
-# on first use into the configured cache_dir. Kept optional so TTS-only users
-# pull none of it.
-skills = [
-    "fastembed>=0.8",
-    "numpy>=2.0",
-    "pyyaml>=6.0",
-]
-
 # Install everything in one shot so `uv pip install -e '.[all]'` never
 # silently drops one extra's deps while installing another's.
 all = [
-    "jarvis[xtts,cosyvoice,piper,audio,skills]",
+    "jarvis[xtts,cosyvoice,piper,audio]",
 ]
 
 [project.scripts]

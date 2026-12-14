@@ -112,7 +112,7 @@ async def test_serve_unix_socket_routes_cancel_command(tmp_path: Path):
 
 
 @pytest.mark.asyncio
-async def test_serve_unix_socket_replies_to_skill_query(tmp_path: Path):
+async def test_serve_unix_socket_replies_to_query_command(tmp_path: Path):
     sock_path = tmp_path / "j.sock"
     seen: list[dict] = []
 
@@ -120,7 +120,7 @@ async def test_serve_unix_socket_replies_to_skill_query(tmp_path: Path):
 
     async def on_query(payload: dict) -> dict:
         seen.append(payload)
-        return {"context": "BODY", "mode": "body"}
+        return {"ok": True, "humor_level": 2}
 
     server_task = asyncio.create_task(
         serve_unix_socket(sock_path, on_event, on_query=on_query)
@@ -135,7 +135,7 @@ async def test_serve_unix_socket_replies_to_skill_query(tmp_path: Path):
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         s.connect(str(sock_path))
         s.sendall(
-            (json.dumps({"command": "skill_query", "text": "hi"}) + "\n").encode()
+            (json.dumps({"command": "reload_behavior"}) + "\n").encode()
         )
         buf = b""
         while b"\n" not in buf:
@@ -153,8 +153,8 @@ async def test_serve_unix_socket_replies_to_skill_query(tmp_path: Path):
     except asyncio.CancelledError:
         pass
 
-    assert reply == {"context": "BODY", "mode": "body"}
-    assert seen and seen[0]["text"] == "hi"
+    assert reply == {"ok": True, "humor_level": 2}
+    assert seen == [{"command": "reload_behavior"}]
 
 
 @pytest.mark.asyncio
@@ -189,7 +189,7 @@ async def test_serve_unix_socket_ignores_cancel_without_session_id(tmp_path: Pat
 
 @pytest.mark.asyncio
 async def test_reply_write_survives_vanished_client(tmp_path: Path):
-    """A hook that timed out and exited leaves drain() raising
+    """A client that timed out and exited leaves drain() raising
     ConnectionResetError. Regression for the 20 tracebacks asyncio's default
     handler dumped into the daemon log in 13h on 2026-08-25."""
     sock_path = tmp_path / "j.sock"
@@ -208,7 +208,7 @@ async def test_reply_write_survives_vanished_client(tmp_path: Path):
         holder["sock"].close()
         await asyncio.sleep(0.05)
         # Big enough that drain() actually has to flush to the dead peer.
-        return {"context": "x" * 2_000_000}
+        return {"muted": "x" * 2_000_000}
 
     server_task = asyncio.create_task(
         serve_unix_socket(sock_path, on_event, on_query=on_query)
@@ -222,7 +222,7 @@ async def test_reply_write_survives_vanished_client(tmp_path: Path):
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.connect(str(sock_path))
     holder["sock"] = s
-    s.sendall((json.dumps({"command": "skill_query", "text": "hi"}) + "\n").encode())
+    s.sendall((json.dumps({"command": "reload_mute"}) + "\n").encode())
 
     await asyncio.sleep(0.3)
 
@@ -243,54 +243,6 @@ async def test_reply_write_survives_vanished_client(tmp_path: Path):
 
     assert unhandled == []
     assert [ev.notification_type for ev in events] == ["idle_prompt"]
-
-
-@pytest.mark.asyncio
-async def test_serve_unix_socket_reassembles_split_query(tmp_path: Path):
-    """A request larger than one segment used to reach the parser truncated and
-    be dropped as malformed JSON (2026-08-25 14:16:45, a skill_query carrying a
-    <task-notification> block)."""
-    sock_path = tmp_path / "j.sock"
-    seen: list[dict] = []
-
-    async def on_event(ev: Event): pass
-
-    async def on_query(payload: dict) -> dict:
-        seen.append(payload)
-        return {"context": "BODY"}
-
-    server_task = asyncio.create_task(
-        serve_unix_socket(sock_path, on_event, on_query=on_query)
-    )
-    for _ in range(50):
-        if sock_path.exists():
-            break
-        await asyncio.sleep(0.02)
-    assert sock_path.exists()
-
-    text = "<task-notification>" + "y" * 200_000 + "</task-notification>"
-    raw = (json.dumps({"command": "skill_query", "text": text}) + "\n").encode()
-    reader, writer = await asyncio.open_unix_connection(str(sock_path))
-    for i in range(0, len(raw), 8192):
-        writer.write(raw[i:i + 8192])
-        await writer.drain()
-        await asyncio.sleep(0)
-    reply = json.loads((await reader.readline()).decode())
-    writer.close()
-    try:
-        await writer.wait_closed()
-    except OSError:
-        pass
-
-    server_task.cancel()
-    try:
-        await server_task
-    except asyncio.CancelledError:
-        pass
-
-    assert reply == {"context": "BODY"}
-    assert len(seen) == 1
-    assert seen[0]["text"] == text
 
 
 @pytest.mark.asyncio

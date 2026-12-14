@@ -16,10 +16,10 @@ from ..types import Event, NotificationType
 _ALLOWED_TYPES: set[str] = set(get_args(NotificationType))
 
 # Per-connection read buffer. asyncio's default is 64 KiB, which is under what
-# a real request carries: a `skill_query` forwards the user's whole prompt, and
-# those routinely include pasted files or a <task-notification> block. Over the
-# limit `readline()` raises, so the ceiling has to be generous — 1 MiB — while
-# still capping how much one connection can make the daemon buffer.
+# a real line can carry: a tool event forwards the tool's whole input, which can
+# hold a pasted file. Over the limit `readline()` raises, so the ceiling has to
+# be generous — 1 MiB — while still capping how much one connection can make
+# the daemon buffer.
 _READ_LIMIT = 1024 * 1024
 
 
@@ -62,10 +62,9 @@ async def serve_unix_socket(
 
     Event rows (with `notification_type`) go to `on_event`.
     `{"command":"cancel","session_id":"..."}` rows go to `on_cancel`.
-    `{"command":"skill_query"|"skill_refresh"|"reload_behavior"|"reload_mute",
-    ...}` rows go to `on_query`, whose returned dict is written back as a
-    single JSON line — the only request/response path on this socket
-    (everything else is fire-and-forget).
+    `{"command":"reload_behavior"|"reload_mute"}` rows go to `on_query`, whose
+    returned dict is written back as a single JSON line — the only
+    request/response path on this socket (everything else is fire-and-forget).
     Rows missing session_id on cancel are dropped silently.
     """
     sock_path = Path(sock_path)
@@ -78,7 +77,7 @@ async def serve_unix_socket(
             # One `reader.read(65536)` was refuted 2026-08-25: read() returns
             # whatever has arrived so far, so a request split across segments
             # reached the parser as a truncated fragment and was dropped with
-            # only a "Dropped malformed JSON" warning (a skill_query carrying a
+            # only a "Dropped malformed JSON" warning (a request carrying a
             # <task-notification> block died that way at 14:16:45). readline()
             # waits for the delimiter instead. Reading to EOF would be simpler
             # but deadlocks the query path: hook_client._request_reply sends its
@@ -123,15 +122,12 @@ async def serve_unix_socket(
                         await on_cancel(sid)
                     continue
                 if isinstance(payload, dict) and \
-                        payload.get("command") in (
-                            "skill_query", "skill_refresh", "reload_behavior",
-                            "reload_mute",
-                        ):
+                        payload.get("command") in ("reload_behavior", "reload_mute"):
                     if on_query is not None:
                         try:
                             reply = await on_query(payload)
                         except Exception as exc:  # noqa: BLE001
-                            logger.warning("skill_query handler failed: {}", exc)
+                            logger.warning("{} handler failed: {}", payload.get("command"), exc)
                             reply = {}
                         try:
                             writer.write(

@@ -47,7 +47,6 @@ Codex CLI 的事件映射与验证步骤见 [`docs/CODEX.md`](docs/CODEX.md);之
 - 有界队列(积压超过 5 条时丢弃最旧的)。
 - 根据事件 `cwd` 下的 `CLAUDE.md` / `AGENTS.md` / `README.md` 自动判别中英文。
 - 当本地 LLM(Ollama)滑落到云端 fallback 时,贾维斯会出声告知,好让你在开始烧 credit 之前就察觉。
-- 同一套 hook + 守护进程上的可选第二职能:装上 `skills` extra 后,`UserPromptSubmit` 还会按轮次检索并注入最相关的已装技能(一次约 10-40ms 的守护进程往返)—— 见[技能治理](#技能治理rag-over-skills)。默认关闭;其余所有事件仍是即发即忘。
 
 ## 环境要求
 
@@ -359,40 +358,6 @@ uv run jarvis say \
 
 所有模式都搭载在 `idle_prompt` 事件上,并带一个唯一的 `tool_name`(来自 `--reason` 或自动生成的 uuid),这样去重不会折叠连续的调用。
 
-## 技能治理(RAG-over-skills)
-
-随着你安装越来越多的 Claude Code / Codex 技能,每个技能的 `description` 无论你用不用都会被加载进启动提示——上下文随技能数量增长。`skills` extra 隐藏这条长尾,转而**按轮次**呈现合适的技能:`UserPromptSubmit` hook 嵌入你的提示,从本地索引检索最接近的技能,并把匹配到的技能正文作为 `additionalContext` 注入。由于它直接注入正文(而非经由 Skill 工具),即使是从启动列表中隐藏的技能、或位于已禁用插件里的技能,它也能生效。
-
-可选启用、自包含——只用 TTS 的用户不会拉入任何 embedding 相关依赖。
-
-```bash
-uv sync --extra skills          # 加入 fastembed(ONNX,无 PyTorch)+ numpy + pyyaml
-
-# 在 ~/.jarvis/config.toml 中启用
-# [skills]
-# enabled = true
-
-# 预先拉取模型(可断点续传;慢网推荐)
-jarvis skills download
-
-jarvis skills status        # 列出发现的技能(不加载模型)
-jarvis skills query 帮我提交代码   # 看一个提示会检索到什么
-
-# 一键应用隐藏策略,可回滚
-jarvis skills govern --dry-run   # 预览将隐藏 / 禁用什么
-jarvis skills govern             # 隐藏独立技能 + 禁用带技能的插件
-jarvis skills govern-status      # 当前治理在管什么
-jarvis skills restore            # 按 manifest 撤销
-```
-
-它如何与守护进程已在运行的 hook 协同:
-
-- **Embedding 模型** —— `jinaai/jina-embeddings-v2-base-zh`(中英双语,ONNX,约 0.64GB,一次性下载到 `~/.jarvis/skills/models`)。选它是为了跨语言召回:中文提示能匹配英文技能描述。热查询约 10-15ms;模型在守护进程启动时预热。
-- **检索** —— 在本地索引(`catalog.json` + `vectors.npy`)上做余弦相似度,外加一个小的词法加权,使共享的专有名词(提示里出现 `vercel`/`vue`/`git`)抬升明显匹配项。按分数分级:高置信命中注入技能正文;较弱的给出一行菜单;再低则什么都不做。
-- **隐藏长尾** —— `jarvis skills govern` 把策略固化下来,并记录一份 manifest,使 `skills restore` 能精确反向撤销。独立的 `~/.claude/skills/` 会在 `.claude/settings.local.json` 里被设为 `skillOverrides`(`"user-invocable-only"`)—— 从模型启动上下文中剔除,同时保留 `/name` 可用。插件技能无法按单个技能隐藏,所以带技能的插件被整体禁用(其 agent 会先被重新安置到 `~/.claude/agents/`,例如 superpowers 的 `code-reviewer` 得以保留);不含技能的插件则保持不动。无论哪种情况,检索 hook 仍会无视启用状态从磁盘呈现每一个技能。`--keep name1,name2` 可保留一组热点技能可见。
-
-在 `config.toml` 的 `[skills]` 下调阈值与模型(见 `SkillsConfig`)。没有该 extra 时一切退化为空操作:没有模型、没有注入、TTS 不受影响。
-
 ## 项目结构
 
 ```
@@ -413,15 +378,6 @@ src/jarvis/
 ├── tts/
 │   ├── engine.py         # primary → fallback
 │   └── providers/        # cosyvoice, xtts, elevenlabs, say
-├── skills/               # RAG-over-skills (optional `skills` extra)
-│   ├── catalog.py        # scan CC+Codex+plugin SKILL.md
-│   ├── embedder.py       # fastembed ONNX (lazy)
-│   ├── index.py          # catalog.json + vectors.npy
-│   ├── retriever.py      # cosine + lexical boost
-│   ├── injector.py       # tiered body / menu / none
-│   ├── service.py        # daemon-side query + per-session dedup
-│   ├── govern.py         # apply/restore the hiding policy (manifest)
-│   └── cli.py            # jarvis skills status|query|download|govern|restore
 ├── player.py             # afplay + ffplay (streaming) wrappers
 ├── config.py             # TOML loader, dataclass schema
 └── install.py            # CLI: install / uninstall / status / test / say

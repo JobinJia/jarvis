@@ -209,43 +209,6 @@ class Daemon:
             ),
         )
         self._last_briefing_at: float = 0.0
-        # Shared embedding model for RAG retrieval (skills + MCP intent
-        # routing).  Created once; both services share the instance to avoid
-        # loading the ~640 MB ONNX model twice.
-        self.skills: object | None = None
-        self.mcp: object | None = None
-        _embedder = None
-        if cfg.skills.enabled or cfg.mcp.enabled:
-            try:
-                from ..retrieval.embedder import Embedder
-
-                _embedder = Embedder(
-                    cfg.skills.model_name, cache_dir=cfg.skills.cache_dir,
-                )
-            except ImportError as exc:
-                logger.warning(
-                    "retrieval stack unavailable ({}); "
-                    "install jarvis[skills]", exc,
-                )
-        if cfg.skills.enabled and _embedder is not None:
-            try:
-                from ..skills.service import SkillService
-
-                self.skills = SkillService(cfg.skills, _embedder)
-                logger.info("skills: retrieval enabled")
-            except ImportError as exc:
-                logger.warning(
-                    "skills deps missing ({}); install jarvis[skills]", exc,
-                )
-        if cfg.mcp.enabled and _embedder is not None:
-            try:
-                from ..mcp.service import McpService
-
-                self.mcp = McpService(cfg.mcp, _embedder)
-                logger.info("mcp: intent routing enabled")
-            except ImportError as exc:
-                logger.warning("mcp deps missing ({})", exc)
-
     def _snapshot(self) -> dict:
         return {
             "queue_size": self.queue.size,
@@ -343,21 +306,6 @@ class Daemon:
         logger.debug("QUEUE key={}", dkey)
         await self.queue.put_or_drop(event)
 
-    async def _verify(self, text: str, candidates: list, *, noun: str):
-        """LLM-classify intent candidates (skills or MCP). Returns a
-        ``VerifyResult`` with status confirmed/none/unclear. On any error the
-        status is ``unclear`` — we ask the user rather than fabricate a confirm
-        we couldn't actually make."""
-        from ..retrieval.verifier import UNCLEAR, VerifyResult, verify_candidates
-
-        try:
-            return await verify_candidates(
-                text, candidates, self.cfg.llm.ollama, noun=noun,
-            )
-        except Exception as exc:  # noqa: BLE001
-            logger.debug("{}: verification skipped ({})", noun, exc)
-            return VerifyResult(UNCLEAR)
-
     def _reload_behavior(self) -> dict:
         """Re-read config.toml and swap the [behavior] section in place.
 
@@ -413,90 +361,14 @@ class Daemon:
         return {"ok": True, "muted": active, "dropped": dropped}
 
     async def _on_query(self, payload: dict) -> dict:
-        """Request/response handler for the hook's skill_query / skill_refresh,
-        the CLI's reload_behavior, and MCP intent matching with LLM
-        verification. Runs CPU-bound retrieval off the event loop. Never
-        raises."""
-        if payload.get("command") == "reload_behavior":
+        """Request/response handler for the CLI's reload_behavior and
+        reload_mute. Never raises."""
+        command = payload.get("command")
+        if command == "reload_behavior":
             return self._reload_behavior()
-        if payload.get("command") == "reload_mute":
+        if command == "reload_mute":
             return self._apply_mute()
-        if payload.get("command") == "skill_refresh":
-            if self.skills is not None:
-                await asyncio.to_thread(self.skills.refresh)
-            if self.mcp is not None:
-                await asyncio.to_thread(self.mcp.refresh)
-            return {"ok": True}
-
-        text = payload.get("text") or ""
-        sid = payload.get("session_id")
-
-        # Skills and MCP are independent pipelines (separate gate -> verify ->
-        # build). Run them concurrently so a prompt that hits both gates costs
-        # one LLM round-trip of latency, not two.
-        (skill_context, skill_mode, skill_matches), mcp_context = await asyncio.gather(
-            self._skill_context(text, sid),
-            self._mcp_context(text),
-        )
-
-        parts = [p for p in (skill_context, mcp_context) if p]
-        merged = "\n\n---\n\n".join(parts) if parts else None
-
-        return {
-            "context": merged,
-            "mode": skill_mode,
-            "matches": skill_matches,
-        }
-
-    async def _skill_context(
-        self, text: str, sid: str | None
-    ) -> tuple[str | None, str, list]:
-        """Skills pipeline: gate -> LLM-classify -> build. Confirmed intent
-        body/menu-injects; "unclear" injects a clarify note (never a command);
-        "none" injects nothing. Returns (context, mode, telemetry matches)."""
-        from ..retrieval.verifier import CONFIRMED, UNCLEAR
-
-        if self.skills is None:
-            return None, "none", []
-        gate = await asyncio.to_thread(self.skills.gate, text)
-        matches = gate.get("matches", [])
-        candidates = gate.get("candidates", [])
-        if not candidates:
-            return None, "none", matches
-        vr = await self._verify(text, candidates, noun="skill")
-        if vr.status == CONFIRMED and vr.matches:
-            built = await asyncio.to_thread(
-                self.skills.build, vr.matches, session_id=sid, query=text,
-            )
-        elif vr.status == UNCLEAR:
-            built = await asyncio.to_thread(self.skills.clarify, candidates)
-        else:
-            return None, "none", matches
-        return built.get("context"), built.get("mode", "none"), matches
-
-    async def _mcp_context(self, text: str) -> str | None:
-        """MCP pipeline: gate -> LLM-classify -> connect/clarify injection.
-        Mirrors _skill_context but returns just the context string."""
-        from ..mcp.service import _build_clarify, _build_injection
-        from ..retrieval.verifier import CONFIRMED, UNCLEAR
-
-        if self.mcp is None:
-            return None
-        result = await asyncio.to_thread(self.mcp.query, text)
-        candidates = result.get("candidates", [])
-        if not candidates:
-            return None
-        vr = await self._verify(text, candidates, noun="tool server")
-        if vr.status == CONFIRMED and vr.matches:
-            return _build_injection(
-                vr.matches,
-                high_threshold=self.cfg.mcp.high_threshold,
-                med_threshold=self.cfg.mcp.med_threshold,
-                query=text,
-            )
-        if vr.status == UNCLEAR:
-            return _build_clarify(candidates)
-        return None
+        return {"ok": False, "error": f"unknown command {command!r}"}
 
     def _wants_streaming(self, event: Event) -> bool:
         """Route to the streaming pipeline when the config flag is set AND the
@@ -1171,29 +1043,6 @@ class Daemon:
             logger.warning("Streaming TTS failed, falling back to synth: {}", exc)
             return False
 
-    async def _prewarm_skills(self) -> None:
-        """Load the model + index AND run one throwaway query at daemon start so
-        the user's first prompt doesn't eat the ~1s cold path. The model load is
-        cheap; the real cost is onnxruntime's first inference, which a cached
-        index never triggers — so we embed once here. Best-effort: any failure
-        just defers the cost to the first real query."""
-        if self.skills is not None:
-            try:
-                ok = await asyncio.to_thread(self.skills.ensure_ready)
-                if ok:
-                    await asyncio.to_thread(self.skills.query, "warmup")
-                logger.info("skills: prewarm {}", "ready" if ok else "unavailable")
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("skills: prewarm failed ({})", exc)
-        if self.mcp is not None:
-            try:
-                ok = await asyncio.to_thread(self.mcp.ensure_ready)
-                if ok:
-                    await asyncio.to_thread(self.mcp.query, "warmup")
-                logger.info("mcp: prewarm {}", "ready" if ok else "unavailable")
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("mcp: prewarm failed ({})", exc)
-
     def _tts_prewarm_plan(
         self,
     ) -> tuple[list[TTSProvider], list[tuple[TTSProvider, str]]]:
@@ -1278,7 +1127,6 @@ class Daemon:
         await self.health.start()
         coros = [
             self._worker(),
-            self._prewarm_skills(),
             self._prewarm_tts(),
             self._prewarm_briefing(),
         ]
@@ -1293,8 +1141,6 @@ class Daemon:
                 Path(self.cfg.paths.socket),
                 self._on_event,
                 on_cancel=self.cancel_session,
-                # Always wired: handles reload_behavior even when skills/MCP
-                # are disabled (the skill paths no-op on None services).
                 on_query=self._on_query,
             )
         finally:

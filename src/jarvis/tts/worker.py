@@ -2,9 +2,8 @@
 
 Why this exists: XTTS leaks ~40 MB of native memory per utterance (see
 factory.HEAVY_PROVIDERS for the measurement), and native memory only comes back
-when the process ends. Ending the DAEMON to reclaim it would take the socket,
-the event queue and the retrieval index down with it, so the model runs out
-here instead — this process is disposable, and `worker_client` replaces it once
+when the process ends. Ending the DAEMON to reclaim it would take the socket
+and the event queue down with it, so the model runs out here instead — this process is disposable, and `worker_client` replaces it once
 it has leaked enough.
 
 Requests arrive as JSON lines on stdin, replies as protocol frames on stdout.

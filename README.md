@@ -49,7 +49,6 @@ swapping providers afterwards.
 - Bounded queue (drops oldest when >5 events backlogged).
 - English / Chinese auto-detect from `CLAUDE.md` / `AGENTS.md` / `README.md` in the event's `cwd`.
 - When the local LLM (Ollama) slips onto the cloud fallback, Jarvis announces it audibly so you notice before you start burning credits.
-- Optional second job on the same hook + daemon: with the `skills` extra, `UserPromptSubmit` also retrieves and injects the most relevant installed skill per turn (a ~10-40ms daemon round-trip) — see [Skill governance](#skill-governance-rag-over-skills). Off by default; every other event stays fire-and-forget.
 
 ## Requirements
 
@@ -366,40 +365,6 @@ uv run jarvis say \
 
 All modes piggyback on the `idle_prompt` event with a unique `tool_name` (from `--reason` or an auto-uuid) so dedup never collapses successive calls.
 
-## Skill governance (RAG-over-skills)
-
-As you install more Claude Code / Codex skills, every skill's `description` is loaded into the startup prompt whether or not you use it — context grows with your skill count. The `skills` extra hides that long tail and surfaces the right skill *per turn* instead: the `UserPromptSubmit` hook embeds your prompt, retrieves the closest skills from a local index, and injects the matching skill body as `additionalContext`. Because it injects the body directly (not via the Skill tool), it works even for skills hidden from the startup list or living in a disabled plugin.
-
-Opt-in and self-contained — TTS-only users pull none of the embedding stack.
-
-```bash
-uv sync --extra skills          # adds fastembed (ONNX, no PyTorch) + numpy + pyyaml
-
-# enable it in ~/.jarvis/config.toml
-# [skills]
-# enabled = true
-
-# pre-fetch the model (resumable; recommended on slow networks)
-jarvis skills download
-
-jarvis skills status        # list discovered skills (no model load)
-jarvis skills query 帮我提交代码   # see what a prompt would retrieve
-
-# apply the hiding policy in one shot, reversibly
-jarvis skills govern --dry-run   # preview what would be hidden / disabled
-jarvis skills govern             # hide standalone skills + disable skill-plugins
-jarvis skills govern-status      # what governance currently manages
-jarvis skills restore            # undo it from the manifest
-```
-
-How it composes with the hook the daemon already runs:
-
-- **Embedding model** — `jinaai/jina-embeddings-v2-base-zh` (bilingual zh/en, ONNX, ~0.64GB, downloaded once into `~/.jarvis/skills/models`). Chosen for cross-lingual recall: a Chinese prompt matches an English skill description. Warm query is ~10-15ms; the model is pre-warmed at daemon start.
-- **Retrieval** — cosine similarity over a local index (`catalog.json` + `vectors.npy`), plus a small lexical boost so a shared proper noun (a prompt naming `vercel`/`vue`/`git`) lifts the obvious match. Tiered by score: a confident hit injects the skill body; a weaker one offers a one-line menu; below that, nothing.
-- **Hiding the long tail** — `jarvis skills govern` codifies the policy and records a manifest so `skills restore` reverses it exactly. Standalone `~/.claude/skills/` get `skillOverrides` (`"user-invocable-only"`) in `.claude/settings.local.json` — dropped from the model's startup context while `/name` still works. Plugin skills can't be hidden per-skill, so a skill-providing plugin is disabled wholesale (its agents are re-homed to `~/.claude/agents/` first, so e.g. superpowers' `code-reviewer` survives); non-skill plugins are left alone. Either way the retrieval hook still surfaces every skill from disk regardless of enabled state. `--keep name1,name2` leaves a hot-set visible.
-
-Tune thresholds and model under `[skills]` in `config.toml` (see `SkillsConfig`). Everything degrades to a no-op without the extra: no model, no injection, TTS unaffected.
-
 ## Project layout
 
 ```
@@ -420,15 +385,6 @@ src/jarvis/
 ├── tts/
 │   ├── engine.py         # primary → fallback
 │   └── providers/        # cosyvoice, xtts, elevenlabs, say
-├── skills/               # RAG-over-skills (optional `skills` extra)
-│   ├── catalog.py        # scan CC+Codex+plugin SKILL.md
-│   ├── embedder.py       # fastembed ONNX (lazy)
-│   ├── index.py          # catalog.json + vectors.npy
-│   ├── retriever.py      # cosine + lexical boost
-│   ├── injector.py       # tiered body / menu / none
-│   ├── service.py        # daemon-side query + per-session dedup
-│   ├── govern.py         # apply/restore the hiding policy (manifest)
-│   └── cli.py            # jarvis skills status|query|download|govern|restore
 ├── player.py             # afplay + ffplay (streaming) wrappers
 ├── config.py             # TOML loader, dataclass schema
 └── install.py            # CLI: install / uninstall / status / test / say

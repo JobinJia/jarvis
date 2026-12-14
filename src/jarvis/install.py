@@ -1332,14 +1332,6 @@ def main() -> int:
     )
     p_events.set_defaults(func=cmd_events)
 
-    from .skills.cli import add_subparser as _add_skills_subparser
-
-    _add_skills_subparser(sub)
-
-    from .mcp.cli import add_subparser as _add_mcp_subparser
-
-    _add_mcp_subparser(sub)
-
     args = parser.parse_args()
     return args.func(args)
 

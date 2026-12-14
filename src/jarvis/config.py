@@ -292,9 +292,9 @@ class TTSConfig:
     # process the daemon can replace. They leak native memory per utterance —
     # ~40 MB for XTTS, linear, no plateau, inside torch/coqui rather than our
     # code — and native memory only returns when a process ends. Recycling the
-    # DAEMON would reclaim it too, but at the cost of dropping the socket, the
-    # event queue and the warmed retrieval index; recycling a child costs a
-    # model reload and nothing else. Off puts the model back in-process, which
+    # DAEMON would reclaim it too, but at the cost of dropping the socket and
+    # the event queue; recycling a child costs a model reload and nothing
+    # else. Off puts the model back in-process, which
     # is simpler to debug and fine for a short-lived daemon.
     worker_process: bool = True
     # Syntheses a worker serves before the daemon replaces it at its next idle
@@ -428,55 +428,6 @@ class BehaviorConfig:
 
 
 @dataclass
-class SkillsConfig:
-    """RAG-over-skills: hide the long tail of skills from the CC/Codex startup
-    prompt and surface the right one per-turn via embedding retrieval, injected
-    by the UserPromptSubmit hook. Opt-in (`enabled=false`) so existing TTS-only
-    users pull none of the embedding stack.
-
-    Needs the `skills` extra (fastembed). The daemon degrades to a no-op if the
-    extra is absent, so the hook simply injects nothing.
-    """
-    enabled: bool = False
-    # Cross-lingual model; see skills/embedder.py for why this default.
-    model_name: str = "jinaai/jina-embeddings-v2-base-zh"
-    # Persistent model cache — fastembed otherwise drops it in a temp dir that
-    # the OS can purge, forcing a slow re-download.
-    cache_dir: str = "~/.jarvis/skills/models"
-    # Where catalog.json + vectors.npy live.
-    index_dir: str = "~/.jarvis/skills"
-    top_k: int = 5
-    # Hybrid-score tiers (cosine + lexical boost): >= high injects the skill
-    # body; >= med offers a menu. Tuned for jina-v2-base-zh on Chinese prompts,
-    # where correct matches land ~0.28-0.86, clear mis-ranks <=0.27, pure noise
-    # <0.15. high=0.42 body-injects confident hits; med=0.28 still surfaces a
-    # menu for short queries (e.g. "做个落地页" tops out ~0.29) while staying
-    # ~3x above the noise floor.
-    high_threshold: float = 0.42
-    med_threshold: float = 0.28
-    max_skills: int = 2
-    max_body_chars: int = 6000
-    total_char_budget: int = 9000
-    # Hook-side socket round-trip budget. The prompt must never stall on us, so
-    # a miss/timeout injects nothing.
-    query_timeout_ms: int = 400
-
-
-@dataclass
-class McpConfig:
-    """MCP intent routing: match user prompts against a registry of known MCP
-    servers and inject connection instructions for the best match.  Shares the
-    embedding model with SkillsConfig.  Opt-in (``enabled=false``)."""
-
-    enabled: bool = False
-    registry_path: str = "~/.jarvis/mcp/registry.json"
-    index_dir: str = "~/.jarvis/mcp"
-    top_k: int = 5
-    high_threshold: float = 0.35
-    med_threshold: float = 0.22
-
-
-@dataclass
 class WebhookConfig:
     """Optional remote push of the spoken line to a webhook (Bark / ntfy /
     Slack / Discord / generic POST), so a phone/IM surfaces notifications when
@@ -547,8 +498,6 @@ class Config:
     tts: TTSConfig = field(default_factory=TTSConfig)
     behavior: BehaviorConfig = field(default_factory=BehaviorConfig)
     paths: PathsConfig = field(default_factory=PathsConfig)
-    skills: SkillsConfig = field(default_factory=SkillsConfig)
-    mcp: McpConfig = field(default_factory=McpConfig)
     webhook: WebhookConfig = field(default_factory=WebhookConfig)
     remote: RemoteConfig = field(default_factory=RemoteConfig)
 
@@ -596,10 +545,6 @@ def load_config(path: str | Path) -> Config:
     cfg.tts.cosyvoice.model_dir = expanduser(cfg.tts.cosyvoice.model_dir)
     cfg.tts.cosyvoice.ref_audio_zh = expanduser(cfg.tts.cosyvoice.ref_audio_zh)
     cfg.tts.cosyvoice.ref_audio_en = expanduser(cfg.tts.cosyvoice.ref_audio_en)
-    cfg.skills.cache_dir = expanduser(cfg.skills.cache_dir)
-    cfg.skills.index_dir = expanduser(cfg.skills.index_dir)
-    cfg.mcp.registry_path = expanduser(cfg.mcp.registry_path)
-    cfg.mcp.index_dir = expanduser(cfg.mcp.index_dir)
     # Clamp humor_level rather than rejecting — a typo in config shouldn't
     # leave the daemon refusing to start.
     cfg.behavior.humor_level = max(0, min(3, int(cfg.behavior.humor_level)))
