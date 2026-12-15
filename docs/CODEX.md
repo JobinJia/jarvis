@@ -17,7 +17,7 @@ flow through the same Jarvis pipeline.
 | `PreToolUse` | lifecycle hook | (no-op unless `AskUserQuestion`) | Codex has no AskUserQuestion tool, so PreToolUse fires but is filtered by the daemon's `events =` allowlist |
 | `SessionStart` (source = `startup`) | lifecycle hook | `session_start` | "Good evening, sir. The local time is …, …. In Shanghai it is 22 degrees and partly cloudy, with humidity at 100 percent and a brisk wind from the east-southeast. How may I be of service?" |
 | `SessionStart` (`resume` / `clear`) | lifecycle hook | dropped | Only cold starts speak. `/clear` and resumed sessions stay silent. |
-| `Stop` | lifecycle hook | dropped | Intentional silence — not announcement-worthy. |
+| `Stop` | lifecycle hook | `task_complete` | "All done, sir." |
 
 Cancel-on-user-action behavior works for Codex without any extra setup:
 Codex shares Claude Code's `UserPromptSubmit` and `PostToolUse` event names
@@ -36,6 +36,10 @@ uv run jarvis install
 #   patched ~/.codex/config.toml (Codex CLI detected)
 # ...
 ```
+
+If the file already sets `notify` (ChatGPT's Computer Use registers one),
+that entry is kept and Jarvis's is left out, because TOML allows only one.
+End-of-turn lines still arrive through the `Stop` hook; `idle_prompt` does not.
 
 The patch is wrapped in marker comments:
 

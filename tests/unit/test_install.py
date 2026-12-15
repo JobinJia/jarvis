@@ -209,6 +209,31 @@ def test_merge_codex_config_is_idempotent_replaces_existing_block():
     assert "/new/jarvis-hook" in second
 
 
+def test_merge_codex_config_keeps_foreign_notify_and_omits_ours():
+    """TOML forbids a second top-level `notify`, and ChatGPT's Computer Use
+    registers one of its own. Ours must give way — on a first install and
+    when replacing a block that already made the file unparseable."""
+    existing = (
+        'notify = [\n    "/abs/computer-use",\n    "turn-ended",\n]\n'
+        'model = "x"\n'
+        '[projects."/x"]\n'
+        'trust_level = "trusted"\n'
+    )
+    fresh = merge_codex_config(existing, hook_command="/abs/jarvis-hook")
+    broken = fresh.replace(
+        "[[hooks.PreToolUse]]",
+        'notify = ["/abs/jarvis-hook"]\n\n[[hooks.PreToolUse]]',
+        1,
+    )
+    with pytest.raises(tomllib.TOMLDecodeError):
+        tomllib.loads(broken)
+
+    for out in (fresh, merge_codex_config(broken, hook_command="/abs/jarvis-hook")):
+        parsed = tomllib.loads(out)
+        assert parsed["notify"] == ["/abs/computer-use", "turn-ended"]
+        assert parsed["hooks"]["Stop"][0]["hooks"][0]["command"] == "/abs/jarvis-hook"
+
+
 def test_remove_from_codex_config_strips_managed_block_only():
     existing = (
         'model = "gpt-5.5"\n'
